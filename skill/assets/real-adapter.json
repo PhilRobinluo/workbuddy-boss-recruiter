@@ -1,0 +1,7 @@
+{
+  "cliEntry": "runtime/node_modules/@joohw/boss-cli/dist/cli/index.js",
+  "remoteDebuggingPort": 53471,
+  "timeoutMs": 120000,
+  "userDataDir": "~/.workbuddy-boss-auto-recruiter/chrome-profile",
+  "profileDirectory": "Default"
+}

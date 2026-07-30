@@ -1,0 +1,9 @@
+{
+  "jobName": "示例岗位",
+  "city": "示例城市",
+  "minYears": 0,
+  "requiredKeywords": ["示例关键词"],
+  "preferredEducation": "不限",
+  "greetThreshold": 100,
+  "maxCandidates": 10
+}

@@ -1,0 +1,9 @@
+{
+  "jobName": "新媒体运营",
+  "city": "深圳",
+  "minYears": 3,
+  "requiredKeywords": ["公众号", "短视频"],
+  "preferredEducation": "本科",
+  "greetThreshold": 70,
+  "maxCandidates": 10
+}
