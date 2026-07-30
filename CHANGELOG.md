@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Changed `real-login` to launch or reuse the dedicated Chrome directly through its CDP port.
+- Avoided treating a successful BOSS login redirect as a browser startup failure.
+- Added launch-argument coverage for the fixed port and persistent profile.
+
 ## 0.1.0 - 2026-07-30
 
 - Added a portable WorkBuddy Skill with a self-contained Node runtime.

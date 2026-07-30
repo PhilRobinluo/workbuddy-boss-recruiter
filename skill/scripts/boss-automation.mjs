@@ -390,35 +390,144 @@ async function waitForBossSessionUrl(timeoutMs = 8_000) {
   return { sessionReady: false, url: lastUrl };
 }
 
+export function buildChromeLaunchArgs(config, loginUrl) {
+  const args = [
+    `--remote-debugging-port=${config.remoteDebuggingPort}`,
+    `--user-data-dir=${config.userDataDir}`,
+    "--no-first-run",
+    "--no-default-browser-check",
+  ];
+  if (config.profileDirectory) {
+    args.push(`--profile-directory=${config.profileDirectory}`);
+  }
+  args.push(loginUrl);
+  return args;
+}
+
+async function openOrActivateBossLoginPage(config) {
+  const loginUrl = "https://www.zhipin.com/web/user/?ka=header-login";
+  const listEndpoint =
+    `http://127.0.0.1:${config.remoteDebuggingPort}/json/list`;
+  const response = await fetch(listEndpoint, {
+    signal: AbortSignal.timeout(3_000),
+  });
+  if (!response.ok) {
+    throw new Error(`读取 Chrome 页面列表失败：HTTP ${response.status}`);
+  }
+  const pages = await response.json();
+  let page = pages.find(
+    (target) =>
+      target.type === "page" &&
+      String(target.url || "").includes("zhipin.com"),
+  );
+
+  // 已有专用 Chrome 时不再启动第二个实例；直接通过调试端口新建或激活 BOSS 页面。
+  // 这样保留同一个 Profile，也避开 boss-cli 登录导航在重定向阶段的误报。
+  if (!page) {
+    const createResponse = await fetch(
+      `http://127.0.0.1:${config.remoteDebuggingPort}/json/new?${encodeURIComponent(loginUrl)}`,
+      {
+        method: "PUT",
+        signal: AbortSignal.timeout(5_000),
+      },
+    );
+    if (!createResponse.ok) {
+      throw new Error(`创建 BOSS 登录页失败：HTTP ${createResponse.status}`);
+    }
+    page = await createResponse.json();
+  }
+  if (page?.id) {
+    await fetch(
+      `http://127.0.0.1:${config.remoteDebuggingPort}/json/activate/${page.id}`,
+      { signal: AbortSignal.timeout(3_000) },
+    ).catch(() => undefined);
+  }
+}
+
+async function ensureRealLoginBrowser() {
+  const config = loadRealAdapter();
+  let browser = await probeRealBrowser();
+  if (!browser.running) {
+    const chromePath =
+      process.env.CHROME_PATH ||
+      "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
+    if (!existsSync(chromePath)) {
+      throw new Error(`Chrome 可执行文件不存在：${chromePath}`);
+    }
+    if (!config.userDataDir) {
+      throw new Error("real-adapter.json 缺少 userDataDir。");
+    }
+    mkdirSync(config.userDataDir, { recursive: true });
+    const loginUrl = "https://www.zhipin.com/web/user/?ka=header-login";
+    const child = spawn(
+      chromePath,
+      buildChromeLaunchArgs(config, loginUrl),
+      {
+        detached: true,
+        stdio: "ignore",
+      },
+    );
+    // WorkBuddy 命令退出后专用 Chrome 必须继续存活，供用户手动登录并复用 Profile。
+    child.unref();
+
+    const startedAt = Date.now();
+    while (Date.now() - startedAt < 30_000) {
+      browser = await probeRealBrowser();
+      if (browser.running) break;
+      await new Promise((resolvePromise) => setTimeout(resolvePromise, 250));
+    }
+  }
+  if (!browser.running) {
+    throw new Error("专用 Chrome 在 30 秒内未开放 CDP 调试端口。");
+  }
+  await openOrActivateBossLoginPage(config);
+  return browser;
+}
+
 async function realLogin() {
-  const execution = runRealCli(["login"]);
-  // 已登录 Profile 会把登录页立即重定向到 /web/chat/，此时 page.goto 可能以
-  // net::ERR_ABORTED 结束。最终页面读回优先于中间导航退出码，但原始警告仍保留。
-  const session = await waitForBossSessionUrl();
+  const startedAt = new Date().toISOString();
+  let browser;
+  try {
+    browser = await ensureRealLoginBrowser();
+  } catch (error) {
+    return saveRealState({
+      status: "error",
+      verifiedReal: false,
+      verifiedLogin: false,
+      sessionUrl: null,
+      action: "login",
+      command: [process.execPath, SCRIPT_PATH, "real-login"],
+      startedAt,
+      finishedAt: new Date().toISOString(),
+      exitCode: 1,
+      signal: null,
+      stdout: "",
+      stderr: `${error instanceof Error ? error.message : String(error)}\n`,
+      message: "真实登录页启动失败，请查看 stderr 与 exitCode。",
+    });
+  }
+  const session = await waitForBossSessionUrl(3_000);
   return saveRealState({
-    status:
-      session.sessionReady
-        ? "session-ready"
-        : execution.exitCode !== 0
-          ? "error"
-          : "awaiting-human-login",
+    status: session.sessionReady ? "session-ready" : "awaiting-human-login",
     verifiedReal: false,
     verifiedLogin: session.sessionReady,
     sessionUrl: session.url || null,
-    navigationWarning:
-      session.sessionReady && execution.exitCode !== 0
-        ? execution.stderr.trim() || `login exitCode=${execution.exitCode}`
-        : null,
     action: "login",
-    ...execution,
-    message:
-      session.sessionReady
-        ? "WorkBuddy 专用 BOSS Chrome 已读到登录后的主页面，可直接运行 real-list。"
-        : execution.exitCode !== 0
-          ? "真实登录页启动失败，请查看 stderr 与 exitCode。"
-          : execution.exitCode === 0
-        ? "WorkBuddy 专用 BOSS Chrome 已打开；需由用户完成一次登录后再运行 real-list。"
-        : "真实登录页启动失败，请查看 stderr 与 exitCode。",
+    browser: {
+      running: true,
+      port: browser.port,
+      product: browser.product || "",
+    },
+    command: [process.execPath, SCRIPT_PATH, "real-login"],
+    startedAt,
+    finishedAt: new Date().toISOString(),
+    exitCode: 0,
+    signal: null,
+    stdout: "已通过轻量 CDP 启动或复用专用 Chrome，并打开 BOSS 登录页。\n",
+    stderr: "",
+    message: session.sessionReady
+      ? "WorkBuddy 专用 BOSS Chrome 已复用持久登录态，可直接运行 real-list。"
+      : "WorkBuddy 专用 BOSS Chrome 已打开；需由用户完成一次登录后再运行 real-list。",
   });
 }
 

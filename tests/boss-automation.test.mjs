@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  buildChromeLaunchArgs,
   makeGreeting,
   parseCandidateListOutput,
   parseRecommendOutput,
@@ -16,6 +17,25 @@ const job = {
   preferredEducation: "本科",
   greetThreshold: 70,
 };
+
+test("轻量 CDP 登录始终使用专用端口与持久 Profile", () => {
+  const args = buildChromeLaunchArgs(
+    {
+      remoteDebuggingPort: "53471",
+      userDataDir: "/tmp/workbuddy-boss-profile",
+      profileDirectory: "Default",
+    },
+    "https://www.zhipin.com/web/user/?ka=header-login",
+  );
+  assert.deepEqual(args, [
+    "--remote-debugging-port=53471",
+    "--user-data-dir=/tmp/workbuddy-boss-profile",
+    "--no-first-run",
+    "--no-default-browser-check",
+    "--profile-directory=Default",
+    "https://www.zhipin.com/web/user/?ka=header-login",
+  ]);
+});
 
 test("满足全部条件的候选人达到自动沟通阈值", () => {
   const candidate = {
